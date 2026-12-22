@@ -22,6 +22,9 @@ jobs:
           cd /tmp/wff/third_party/wff/specification
           mkdir -p /tmp/validator
           (cd documents && zip -qr /tmp/validator/docs.zip .)
+          # Newer validators read the schemas from this path on the classpath.
+          mkdir -p /tmp/validator/watch_face_format_validation
+          cp /tmp/validator/docs.zip /tmp/validator/watch_face_format_validation/docs.zip
           CP=$(ls validator/libs/*.jar | tr '\n' ':')
           javac -nowarn -d /tmp/validator -cp "$CP" $(find validator/src/main/java -name '*.java')
           for face in app disque; do

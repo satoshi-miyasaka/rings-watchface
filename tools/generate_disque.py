@@ -149,13 +149,21 @@ FULL = f'x="0" y="0" width="{SIZE}" height="{SIZE}"'
 HIDE_IN_AMBIENT = '<Variant mode="AMBIENT" target="alpha" value="0"/>'
 SHOW_IN_AMBIENT = '<Variant mode="AMBIENT" target="alpha" value="255"/>'
 
-# Weather conditions (0-15) grouped into five icons, as Rings groups them into colours.
+# Weather conditions (WEATHER.CONDITION, 0-15) and the icon for each. Rain and
+# snow show their strength by the number of drops or asterisks; sleet counts
+# as snow, fog and mist as cloud. 0 (unknown) shows nothing.
 WEATHER_ICONS = (
-    ("sun", (1, 8, 14)),
-    ("cloud", (2, 3, 13)),
-    ("rain", (4, 6, 12)),
-    ("snow", (5, 7, 10, 11)),
-    ("storm", (9, 15)),
+    ("sun", (1, 8)),  # clear, sunny
+    ("partly", (14,)),  # partly cloudy: the sun with a cloud over it
+    ("cloud", (2, 3, 13)),  # cloudy, fog, mist
+    ("rain1", (12,)),  # light rain
+    ("rain2", (6,)),  # rain
+    ("rain3", (4,)),  # heavy rain
+    ("snow1", (11,)),  # light snow
+    ("snow2", (7, 10)),  # snow, sleet
+    ("snow3", (5,)),  # heavy snow
+    ("storm", (9,)),  # thunderstorm
+    ("wind", (15,)),  # windy
 )
 HOURLY = 8  # hours of forecast on the hour disc, from the current hour
 DAILY = 7  # days of forecast on the weekday disc, from today
@@ -744,49 +752,80 @@ def rgba(argb):
     return tuple(int(argb[i:i + 2], 16) for i in (2, 4, 6, 0))
 
 
-def icons():
-    out = RES / "drawable-nodpi"
-    k = 48
-    s = k / 12  # one face pixel
-    sets = (
-        ("", {"sun": "FFC08A1E", "cloud": "FF858891", "rain": "FF2F5D9E", "snow": "FF5F86B8", "bolt": "FF7A3FA0"}),
-        ("_amb", {"sun": AMB_INK, "cloud": AMB_INK, "rain": AMB_INK, "snow": AMB_INK, "bolt": AMB_INK}),
-    )
-    for suffix, colors in sets:
-        def cloud(d, dy):
-            col = rgba(colors["cloud"])
-            for cx, cy, r in ((-2.4, 0.9, 2.3), (0.3, -0.6, 3.1), (2.8, 1.0, 2.2)):
-                d.ellipse([(6 + cx - r) * s, (6 + cy + dy - r) * s, (6 + cx + r) * s, (6 + cy + dy + r) * s], fill=col)
-            d.rectangle([(6 - 2.4) * s, (6 + 1 + dy) * s, (6 + 2.8) * s, (6 + 3.2 + dy) * s], fill=col)
+WX_COLORS = {"sun": "FFC08A1E", "cloud": "FF858891", "rain": "FF2F5D9E", "snow": "FF5F86B8", "bolt": "FF7A3FA0",
+             "wind": "FF5A7078"}
 
+
+def icons():
+    """The weather icons of WEATHER_ICONS, in colour and in the ambient grey.
+    Drawn on a 12-unit grid at 8 px a unit, then scaled down to 48 px."""
+    out = RES / "drawable-nodpi"
+    u = 8  # pixels per unit while drawing
+    clear = (0, 0, 0, 0)
+
+    def sun(d, col, cx=6, cy=6, r=2.3, ray=(3.5, 5.0), w=0.9):
+        d.ellipse([(cx - r) * u, (cy - r) * u, (cx + r) * u, (cy + r) * u], fill=col)
+        for i in range(8):
+            a = i / 8 * 2 * math.pi
+            d.line([((cx + ray[0] * math.cos(a)) * u, (cy + ray[0] * math.sin(a)) * u),
+                    ((cx + ray[1] * math.cos(a)) * u, (cy + ray[1] * math.sin(a)) * u)], fill=col, width=round(w * u))
+
+    def cloud(d, col, ox=0.0, oy=0.0, k=1.0):
+        for cx, cy, r in ((-2.4, 0.9, 2.3), (0.3, -0.6, 3.1), (2.8, 1.0, 2.2)):
+            x, y, rr = 6 + ox + cx * k, 6 + oy + cy * k, r * k
+            d.ellipse([(x - rr) * u, (y - rr) * u, (x + rr) * u, (y + rr) * u], fill=col)
+        d.rectangle([(6 + ox - 2.4 * k) * u, (6 + oy + k) * u, (6 + ox + 2.8 * k) * u, (6 + oy + 3.2 * k) * u], fill=col)
+
+    def drop(d, col, cx, cy, r):
+        d.ellipse([(cx - r) * u, (cy - r) * u, (cx + r) * u, (cy + r) * u], fill=col)
+        d.polygon([((cx - r * 0.93) * u, (cy - r * 0.35) * u), ((cx + r * 0.93) * u, (cy - r * 0.35) * u),
+                   (cx * u, (cy - r * 2.3) * u)], fill=col)
+
+    def asterisk(d, col, cx, cy, r, w):
+        for i in range(3):
+            a = i / 3 * math.pi + math.pi / 2
+            d.line([((cx + r * math.cos(a)) * u, (cy + r * math.sin(a)) * u),
+                    ((cx - r * math.cos(a)) * u, (cy - r * math.sin(a)) * u)], fill=col, width=round(w * u))
+
+    drops = {1: [(6, 7.2, 2.7)], 2: [(4.0, 5.6, 2.2), (8.0, 8.4, 2.2)],
+             3: [(3.2, 5.0, 1.9), (8.8, 5.0, 1.9), (6.0, 9.4, 1.9)]}
+    stars = {1: [(6, 6, 4.8, 1.1)], 2: [(3.8, 3.9, 3.0, 1.0), (8.2, 8.1, 3.0, 1.0)],
+             3: [(3.3, 3.5, 2.6, 0.95), (8.7, 3.5, 2.6, 0.95), (6.0, 8.6, 2.6, 0.95)]}
+
+    def draw_icon(d, kind, col):
+        if kind == "sun":
+            sun(d, col["sun"])
+        elif kind == "partly":
+            # the cloud over the sun's lower right, with a thin gap cut around it
+            sun(d, col["sun"], cx=4.6, cy=4.4, r=2.0, ray=(3.0, 4.2), w=0.8)
+            cloud(d, clear, ox=1.4, oy=1.9, k=0.95 * 1.12)
+            cloud(d, col["cloud"], ox=1.4, oy=1.9, k=0.95)
+        elif kind == "cloud":
+            cloud(d, col["cloud"])
+        elif kind.startswith("rain"):
+            for cx, cy, r in drops[int(kind[-1])]:
+                drop(d, col["rain"], cx, cy, r)
+        elif kind.startswith("snow"):
+            for cx, cy, r, w in stars[int(kind[-1])]:
+                asterisk(d, col["snow"], cx, cy, r, w)
+        elif kind == "storm":
+            pts = [(7.2, 0.6), (3.2, 6.6), (5.8, 6.6), (4.6, 11.4), (8.8, 5.0), (6.2, 5.0), (7.6, 0.6)]
+            d.polygon([(x * u, y * u) for x, y in pts], fill=col["bolt"])
+        elif kind == "wind":
+            w = round(1.0 * u)
+            c = col["wind"]
+            d.line([(1.0 * u, 4.0 * u), (8.0 * u, 4.0 * u)], fill=c, width=w)
+            d.arc([6.6 * u, 1.2 * u, 9.4 * u, 4.0 * u], 180, 450, fill=c, width=w)
+            d.line([(1.0 * u, 6.4 * u), (10.4 * u, 6.4 * u)], fill=c, width=w)
+            d.line([(1.0 * u, 8.8 * u), (6.6 * u, 8.8 * u)], fill=c, width=w)
+            d.arc([5.2 * u, 8.8 * u, 8.0 * u, 11.6 * u], 270, 540, fill=c, width=w)
+
+    for suffix, palette in (("", WX_COLORS), ("_amb", {k: AMB_INK for k in WX_COLORS})):
+        col = {k: rgba(v) for k, v in palette.items()}
         for kind, _ in WEATHER_ICONS:
-            img = Image.new("RGBA", (k, k), (0, 0, 0, 0))
-            d = ImageDraw.Draw(img)
-            if kind == "sun":
-                col = rgba(colors["sun"])
-                d.ellipse([(6 - 2.3) * s, (6 - 2.3) * s, (6 + 2.3) * s, (6 + 2.3) * s], fill=col)
-                for i in range(8):
-                    a = i / 8 * 2 * math.pi
-                    d.line([((6 + 3.5 * math.cos(a)) * s, (6 + 3.5 * math.sin(a)) * s),
-                            ((6 + 5 * math.cos(a)) * s, (6 + 5 * math.sin(a)) * s)], fill=col, width=int(0.9 * s))
-            elif kind == "cloud":
-                cloud(d, 0)
-            elif kind == "rain":
-                cloud(d, -1.6)
-                for dx in (-2, 0.4, 2.8):
-                    d.line([((6 + dx) * s, 8.8 * s), ((6 + dx - 0.8) * s, 10.8 * s)], fill=rgba(colors["rain"]),
-                           width=int(1 * s))
-            elif kind == "snow":
-                for i in range(3):
-                    a = i / 3 * math.pi + math.pi / 2
-                    d.line([((6 + 4 * math.cos(a)) * s, (6 + 4 * math.sin(a)) * s),
-                            ((6 - 4 * math.cos(a)) * s, (6 - 4 * math.sin(a)) * s)], fill=rgba(colors["snow"]),
-                           width=int(0.9 * s))
-            else:
-                cloud(d, -1.8)
-                pts = [(0.8, 1.4), (-1.4, 4.2), (0, 4.2), (-0.8, 6.4), (1.9, 3.2), (0.4, 3.2)]
-                d.polygon([((6 + x) * s, (6 + y) * s) for x, y in pts], fill=rgba(colors["bolt"]))
-            img.save(out / f"wx_{kind}{suffix}.png", optimize=True)
+            img = Image.new("RGBA", (12 * u, 12 * u), clear)
+            draw_icon(ImageDraw.Draw(img), kind, col)
+            img.resize((48, 48), Image.LANCZOS).save(out / f"wx_{kind}{suffix}.png")
 
 
 def mark_images():
